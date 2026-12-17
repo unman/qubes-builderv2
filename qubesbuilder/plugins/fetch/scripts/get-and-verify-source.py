@@ -25,8 +25,37 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import List
+
+
+def gpg_import(gpg_client, env, path):
+    # Status goes on its own fd: stdout carries key descriptions, which must
+    # not be parsed as status lines.
+    status_r, status_w = os.pipe()
+    with tempfile.TemporaryFile() as errfile:
+        try:
+            proc = subprocess.Popen(
+                [gpg_client, "--import", f"--status-fd={status_w}", str(path)],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=errfile,
+                pass_fds=(status_w,),
+            )
+        except BaseException:
+            os.close(status_r)
+            raise
+        finally:
+            os.close(status_w)
+        with os.fdopen(status_r, "rb") as status:
+            lines = status.readlines()
+        if proc.wait() != 0:
+            errfile.seek(0)
+            raise subprocess.CalledProcessError(
+                proc.returncode, proc.args, stderr=errfile.read()
+            )
+    return lines
 
 
 def verify_git_obj(gpg_client, keyring_dir, repository_dir, obj_type, obj_path):
@@ -79,6 +108,9 @@ def verify_git_obj(gpg_client, keyring_dir, repository_dir, obj_type, obj_path):
 
 
 def main(args):
+    git_env = os.environ.copy()
+    git_env["GIT_TERMINAL_PROMPT"] = "0"
+    git_env["SSH_ASKPASS"] = "/bin/false"
     # Sanity check on branch and repo
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9/._-]+$", args.git_branch):
         raise ValueError(f"Invalid branch {args.git_branch}")
@@ -140,11 +172,13 @@ def main(args):
         try:
             subprocess.run(
                 ["git", "fetch"]
+                + ["--recurse-submodules=no"]
                 + git_options
                 + ["-q", "--tags", "--", git_url, git_branch],
                 capture_output=True,
                 check=True,
                 cwd=repo,
+                env=git_env,
             )
         except subprocess.CalledProcessError as e:
             if ignore_missing:
@@ -195,11 +229,13 @@ def main(args):
                 subprocess.run(
                     ["git", "fetch"]
                     + (["--tags"] if looks_like_commit else [])
+                    + ["--recurse-submodules=no"]
                     + git_options
                     + ["--", git_url, git_branch],
                     capture_output=True,
                     cwd=repo,
                     check=True,
+                    env=git_env,
                 )
                 subprocess.run(
                     ["git", "reset", "-q", "--soft", "FETCH_HEAD"],
@@ -215,6 +251,7 @@ def main(args):
                     + ["--", git_url, str(repo)],
                     capture_output=True,
                     check=True,
+                    env=git_env,
                 )
         except subprocess.CalledProcessError as e:
             if ignore_missing:
@@ -275,40 +312,21 @@ def main(args):
         env["GNUPGHOME"] = str(git_keyring_dir)
         git_keyring_dir.mkdir(parents=True, exist_ok=True)
         git_keyring_dir.chmod(0o700)
-        # We request a list to init the keyring. It looks like it does
-        # not do it on first import, so we just show available keys.
-        subprocess.run(
-            [gpg_client, "--list-keys"],
-            capture_output=True,
-            check=True,
-            env=env,
-        )
         if args.trust_all_keys:
             for file in keys_dir.glob("*"):
-                subprocess.run(
-                    [gpg_client, "--import", str(file)],
-                    check=True,
-                    env=env,
-                    capture_output=True,
-                )
-            list_keys = subprocess.run(
-                [gpg_client, "--list-keys", "--with-colons"],
-                capture_output=True,
-                check=True,
-                env=env,
-            )
-            for line in list_keys.stdout.splitlines():
-                if not line.startswith(b"fpr:"):
-                    continue
-                keyid = line.decode().split(":")[9]
-                subprocess.run(
-                    [gpg_client, "--import-ownertrust"],
-                    input=f"{keyid}:6:\n",
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                    check=True,
-                )
+                # read the fingerprints from the import itself
+                for line in gpg_import(gpg_client, env, file):
+                    if not line.startswith(b"[GNUPG:] IMPORT_OK"):
+                        continue
+                    keyid = line.decode().split()[3]
+                    subprocess.run(
+                        [gpg_client, "--import-ownertrust"],
+                        input=f"{keyid}:6:\n",
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                        check=True,
+                    )
 
         for keyid in maintainers:
             key_path = keys_dir / f"{keyid}.asc"
@@ -497,10 +515,17 @@ def main(args):
             capture_output=True,
         )
         subprocess.run(
+            ["git", "submodule", "sync"],
+            check=True,
+            cwd=repo,
+            capture_output=True,
+        )
+        subprocess.run(
             ["git", "submodule", "update", "--recursive"],
             check=True,
             cwd=repo,
             capture_output=True,
+            env=git_env,
         )
 
 

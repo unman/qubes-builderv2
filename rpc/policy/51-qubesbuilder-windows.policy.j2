@@ -2,6 +2,9 @@
 {% for source in policy_sources %}
 admin.vm.device.block.Attach     *  {{ source }}  @tag:disp-created-by-{{ source }}  allow  target=dom0
 admin.vm.device.block.Assign     *  {{ source }}  @tag:disp-created-by-{{ source }}  allow  target=dom0
+admin.vm.CurrentState            *  {{ source }}  @tag:disp-created-by-{{ source }}  allow  target=dom0
+admin.vm.Start                   *  {{ source }}  @tag:disp-created-by-{{ source }}  allow  target=dom0
+admin.vm.Remove                  *  {{ source }}  @tag:disp-created-by-{{ source }}  allow  target=dom0
 qubesbuilder.WinSign.Timestamp   *  {{ source }}  @tag:disp-created-by-{{ source }}  allow
 qubesbuilder.WinFileCopyIn       *  {{ source }}  @tag:disp-created-by-{{ source }}  allow
 qubesbuilder.WinFileCopyOut      *  {{ source }}  @tag:disp-created-by-{{ source }}  allow
@@ -17,11 +20,11 @@ admin.vm.device.block.Assigned   *  {{ source }}  {{ windows_builder_dvm_name }}
 admin.vm.device.block.Attach     *  {{ source }}  {{ windows_builder_dvm_name }}  allow  target=dom0
 admin.vm.device.block.Assign     *  {{ source }}  {{ windows_builder_dvm_name }}  allow  target=dom0
 
-qubesbuilder.WinSign.QueryKey   +Qubes__Windows__Tools  {{ source }}  {{ vault_windows_name }}  allow
-qubesbuilder.WinSign.CreateKey  +Qubes__Windows__Tools  {{ source }}  {{ vault_windows_name }}  allow
-qubesbuilder.WinSign.DeleteKey  +Qubes__Windows__Tools  {{ source }}  {{ vault_windows_name }}  allow
-qubesbuilder.WinSign.GetCert    +Qubes__Windows__Tools  {{ source }}  {{ vault_windows_name }}  allow
-qubesbuilder.WinSign.Sign       +Qubes__Windows__Tools  {{ source }}  {{ vault_windows_name }}  allow
+qubesbuilder.WinSign.QueryKey    *  {{ source }}  {{ vault_windows_name }}  allow
+qubesbuilder.WinSign.CreateKey   *  {{ source }}  {{ vault_windows_name }}  allow
+qubesbuilder.WinSign.DeleteKey   *  {{ source }}  {{ vault_windows_name }}  allow
+qubesbuilder.WinSign.GetCert     *  {{ source }}  {{ vault_windows_name }}  allow
+qubesbuilder.WinSign.Sign        *  {{ source }}  {{ vault_windows_name }}  allow
 {% if not loop.last %}
 
 {% endif %}

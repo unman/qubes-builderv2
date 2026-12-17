@@ -722,6 +722,44 @@ titi: toto
         assert config.get("titi", None) == "toto"
 
 
+def test_config_merge_include_empty_dict():
+    with (
+        tempfile.NamedTemporaryFile("w") as config_file_main,
+        tempfile.NamedTemporaryFile("w") as config_file_included,
+    ):
+        config_file_included.write(
+            """use-qubes-repo:
+  version: '4.3'
+  testing: true
+"""
+        )
+        config_file_included.flush()
+        config_file_main.write(
+            f"""include:
+ - {config_file_included.name}
+
+use-qubes-repo: {{}}
+"""
+        )
+        config_file_main.flush()
+        config = Config(config_file_main.name)
+        assert config.use_qubes_repo == {}
+
+        config_file_main.seek(0)
+        config_file_main.truncate()
+        config_file_main.write(
+            f"""include:
+ - {config_file_included.name}
+
+use-qubes-repo:
+  testing: false
+"""
+        )
+        config_file_main.flush()
+        config = Config(config_file_main.name)
+        assert config.use_qubes_repo == {"version": "4.3", "testing": False}
+
+
 def test_config_merge_include_check_maintainers():
     with (
         tempfile.NamedTemporaryFile("w") as config_file_main,
@@ -817,7 +855,11 @@ branch: release4.2
         ]
 
 
-def test_config_example_configs():
+@pytest.mark.parametrize(
+    "example_config",
+    sorted(p.name for p in (PROJECT_PATH / "example-configs").glob("*.yml")),
+)
+def test_config_example_configs(example_config):
     with tempfile.TemporaryDirectory() as tmpdir:
         shutil.copytree(
             PROJECT_PATH / "example-configs", f"{tmpdir}/example-configs"
@@ -825,7 +867,7 @@ def test_config_example_configs():
         with tempfile.NamedTemporaryFile("w", dir=tmpdir) as config_file_main:
             config_file_main.write(
                 f"""include:
- - example-configs/qubes-os-r4.2.yml
+ - example-configs/{example_config}
 
 git:
   branch: main
@@ -843,6 +885,7 @@ executor:
                 components=config.get_components(),
                 distributions=config.get_distributions(),
                 templates=[],
+                installers=[],
                 stages=["fetch"],
             )
             executor = config.get_executor_from_config("build", jobs[0])
@@ -1153,3 +1196,37 @@ def test_config_path_from_config_with_home_relative_path(config):
     result = config.get_absolute_path_from_config(config_path_str)
     expected = Path(config_path_str).expanduser().resolve()
     assert result == expected
+
+
+def _config_with_release(temp_config_dir, qubes_release):
+    config_file = temp_config_dir / "release.yml"
+    if qubes_release is None:
+        config_file.write_text("{}")
+    else:
+        config_file.write_text(f"qubes-release: {qubes_release}\n")
+    return Config(config_file)
+
+
+@pytest.mark.parametrize(
+    "qubes_release, expected",
+    [
+        ("r4.2", "4.2"),
+        ("r4.3", "4.3"),
+        (None, "4.2"),
+        ("devel", "99.0"),
+    ],
+)
+def test_parse_qubes_release(temp_config_dir, qubes_release, expected):
+    config = _config_with_release(temp_config_dir, qubes_release)
+    assert config.parse_qubes_release().group(1) == expected
+
+
+def test_parse_qubes_release_devel_template_name(temp_config_dir):
+    config = _config_with_release(temp_config_dir, "devel")
+    release = config.parse_qubes_release().group(1)
+    # This is the template NVR the ISO installer requests from the repository
+    # (see installer plugin). For devel it must resolve to a numeric version.
+    assert (
+        f"qubes-template-fedora-42-{release}.0"
+        == "qubes-template-fedora-42-99.0.0"
+    )

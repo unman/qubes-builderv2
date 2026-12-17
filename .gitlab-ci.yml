@@ -97,7 +97,7 @@ builderv2-github:
       --cov-report xml:artifacts/coverage.xml
       --junitxml=artifacts/qubesbuilder.xml
   before_script:
-    - sudo dnf install -y python3-pip python3-pytest-cov python3-pytest python3-pytest-mock python3-lxml python3-wheel sequoia-sqv sequoia-sq python3-pycdlib
+    - sudo dnf install -y python3-pip python3-pytest-cov python3-pytest python3-pytest-mock python3-lxml python3-wheel sequoia-sqv sequoia-sq python3-pycdlib python3-psutil rpm-build rpm-sign
     - sudo rm -rf ~/pytest-of-user/
     - docker pull registry.gitlab.com/qubesos/docker-images/qubes-builder-fedora:latest
     - docker tag registry.gitlab.com/qubesos/docker-images/qubes-builder-fedora:latest qubes-builder-fedora:latest
@@ -300,6 +300,8 @@ builderv2-github:
   artifacts:
     paths:
       - artifacts/installer
+  variables:
+    BUILDER_CONF: tests/builder-ci.yml
   before_script:
     - cp -Tr tests/gnupg ~/.gnupg
     - chmod 700 ~/.gnupg
@@ -307,8 +309,8 @@ builderv2-github:
     - docker tag registry.gitlab.com/qubesos/docker-images/qubes-builder-fedora:latest qubes-builder-fedora:latest
     - sudo dnf install -y python3-debian dpkg-dev openssl tree mktorrent
   script:
-    - ./qb --builder-conf tests/builder-ci.yml -c qubes-release package fetch
-    - 'sh -c "$EXPECT_FAILURE ./qb --builder-conf tests/builder-ci.yml -o iso:kickstart=$KICKSTART_FILE installer init-cache all"'
+    - ./qb --builder-conf $BUILDER_CONF -c qubes-release package fetch
+    - 'sh -c "$EXPECT_FAILURE ./qb --builder-conf $BUILDER_CONF -o iso:kickstart=$KICKSTART_FILE installer init-cache all"'
   after_script:
     - rm -rf artifacts/cache
     - tree artifacts
@@ -353,6 +355,11 @@ pytest:
     - qubes
   variables:
     PYTEST_TARGETS: "tests/test_executors.py tests/test_functions.py tests/test_objects.py tests/test_scripts.py tests/test_log.py tests/test_plugins.py tests/test_self_upgrade.py"
+
+pytest-pipeline:
+  extends: .pytest
+  variables:
+    PYTEST_TARGETS: "tests/test_pipeline.py"
 
 pytest-cli-cleanup:
   extends: .pytest
@@ -413,6 +420,11 @@ pytest-cli-installer-cache:
   extends: .pytest
   variables:
     PYTEST_TARGETS: "tests/test_cli.py -k test_installer_init_cache"
+
+pytest-installer:
+  extends: .pytest
+  variables:
+    PYTEST_TARGETS: "tests/test_installer.py"
 
 pytest-check-release-status:
   extends: .pytest
@@ -497,6 +509,9 @@ cache-vm-fc43:
 cache-vm-fc44:
   extends: .init_cache_job
 
+cache-vm-fc45:
+  extends: .init_cache_job
+
 cache-vm-bookworm:
   extends: .init_cache_job
   script:
@@ -504,6 +519,9 @@ cache-vm-bookworm:
     - tests/scripts/check-chroot-content.sh artifacts "${CI_JOB_NAME#cache-}" /usr/bin/quilt
 
 cache-vm-trixie:
+  extends: .init_cache_job
+
+cache-vm-forky:
   extends: .init_cache_job
 
 cache-vm-archlinux:
@@ -674,3 +692,19 @@ installer-iso-unknown-key:
     KICKSTART_FILE: conf/iso-unknown-key.ks
     EXPECT_FAILURE: "!"
   extends: .installer_iso
+
+installer-iso-devel:
+  extends: .installer_iso
+  tags:
+    - qubes
+  variables:
+    BUILDER_CONF: tests/builder-ci-devel.yml
+    KICKSTART_FILE: conf/iso-online-testing-no-templates.ks
+    EXPECT_FAILURE: ""
+    # qubes-release devel branch is used only by this job, so it is set
+    # here instead of the builder configuration.
+    QUBES_RELEASE_OVERRIDE: -o +components+qubes-release:branch=devel -o +components+qubes-release:url=https://github.com/fepitre/qubes-qubes-release
+  script:
+    - ./qb --builder-conf $BUILDER_CONF $QUBES_RELEASE_OVERRIDE -c builder-rpm -c qubes-release package fetch
+    - ./qb --builder-conf $BUILDER_CONF -t fedora-43-minimal --option executor:type=qubes --option executor:options:dispvm=builder-dvm template all
+    - 'sh -c "$EXPECT_FAILURE ./qb --builder-conf $BUILDER_CONF $QUBES_RELEASE_OVERRIDE -o iso:kickstart=$KICKSTART_FILE installer init-cache all"'

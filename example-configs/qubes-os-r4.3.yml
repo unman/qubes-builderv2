@@ -144,6 +144,7 @@ components:
   - ansible
   - infrastructure:
       branch: main
+  - ansible-collections
   - repo-templates
   - meta-packages
   - manager
@@ -171,6 +172,7 @@ components:
   - zfs
   - zfs-dkms
   - xorg-x11-server
+  - xorg-x11-drv-libinput
   - linux-pvgrub2
   - linux-gbulb:
       branch: main

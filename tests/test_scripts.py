@@ -142,6 +142,37 @@ def create_dummy_args(
     return args
 
 
+def test_repository_does_not_invoke_askpass(monkeypatch, temp_directory):
+    askpass = temp_directory / "askpass"
+    marker = temp_directory / "askpass-called"
+
+    askpass.write_text(
+        "#!/bin/sh\n"
+        "touch \"$ASKPASS_MARKER\"\n"
+        "exit 1\n"
+    )
+    askpass.chmod(0o755)
+
+    try:
+        monkeypatch.setenv("SSH_ASKPASS", str(askpass))
+        monkeypatch.setenv("ASKPASS_MARKER", str(marker))
+
+        args = create_dummy_args(
+            component_repository=(
+                "https://github.com/"
+                "QubesOS/this-repository-does-not-exist-hopefully.git"
+            ),
+            component_directory=temp_directory,
+        )
+
+        with pytest.raises(subprocess.CalledProcessError):
+            get_and_verify_source(args)
+
+        assert not marker.exists()
+    finally:
+        if marker.exists():
+            marker.unlink()
+
 def test_repository(temp_directory):
     args = create_dummy_args(
         component_repository="https://github.com/qubesos/qubes-core-vchan-xen",
@@ -568,6 +599,42 @@ def test_repository_with_submodules(capsys, temp_directory, home_directory):
     )
     get_and_verify_source(args)
     assert "--> Updating submodules" in capsys.readouterr().out
+
+
+def test_repository_with_submodules_change_url(capsys, temp_directory, home_directory):
+    args = create_dummy_args(
+        component_repository="https://github.com/qubesos/qubes-vmm-xen-windows-pvdrivers.git",
+        component_directory=temp_directory,
+        git_commit="388c821c173f294812302318cd55da9c07ca63b7",
+        shallow_clone=False,
+    )
+    get_and_verify_source(args)
+    assert "--> Updating submodules" in capsys.readouterr().out
+    submodule = subprocess.run(
+        ["git", "submodule", "status", "xenbus"],
+        capture_output=True,
+        text=True,
+        cwd=temp_directory,
+        check=True,
+    ).stdout.strip()
+    assert "e76d03e37550a0889c08be8e2a2caaf299d588c8" in submodule
+
+    args = create_dummy_args(
+        component_repository="https://github.com/qubesos/qubes-vmm-xen-windows-pvdrivers.git",
+        component_directory=temp_directory,
+        git_commit="e84be892def1dc55f3f27322f0a72a22b83741de",
+        shallow_clone=False,
+    )
+    get_and_verify_source(args)
+    assert "--> Updating submodules" in capsys.readouterr().out
+    submodule = subprocess.run(
+        ["git", "submodule", "status", "xenbus"],
+        capture_output=True,
+        text=True,
+        cwd=temp_directory,
+        check=True,
+    ).stdout.strip()
+    assert "1647577a1f2efbbb65c14c62c09b457f5755d1b5" in submodule
 
 
 def test_repository_fetch_version_tag_earlier(capsys, temp_directory):

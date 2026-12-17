@@ -12,6 +12,66 @@ cage. (This will be improved in the future.) For now, only Docker, Podman,
 Local, Qubes and Windows executors are available.
 
 
+## Getting started
+
+The `main` branch is the one Qubes OS uses to build its own packages, templates and ISO. It is supported. But a full build of a release takes a long time. Start with a small build, check that it works, then add more to the configuration. The Qubes OS documentation has a step by step guide at https://doc.qubes-os.org/en/latest/developer/building/qubes-builder-v2.html.
+
+Packages, templates and the ISO are three separate builds. You do not need to build packages before you build a template or an ISO. With `use-qubes-repo`, a template gets its Qubes packages from the official Qubes repositories. With an online kickstart, the ISO also gets its packages and templates from there. Build packages when you want your own changes in them, or when you want to rebuild everything from source yourself.
+
+1. Install the dependencies below and choose an executor. The Docker executor works on any Linux host. The Qubes executor needs a disposable template. See the "Qubes executor" section for how to set it up.
+2. Create `builder.yml` in the root of this repository. Include an example configuration instead of copying it, so that you get its updates when you update the builder. The examples use the Qubes executor. To use Docker instead, set the executor after the include:
+
+   ```yaml
+   include:
+     - example-configs/qubes-os-r4.3.yml
+
+   executor:
+     type: docker
+     options:
+       image: "qubes-builder-fedora:latest"
+   ```
+
+3. Optional: build one component for one distribution to check that the setup works:
+
+   ```bash
+   $ ./qb -c core-qrexec -d vm-fc44 package build
+   ```
+
+4. Build a template. Add `use-qubes-repo` to `builder.yml`, so that the template gets its Qubes packages from the official repositories. Without it, you must build every component first:
+
+   ```yaml
+   use-qubes-repo:
+     version: '4.3'
+   ```
+
+   ```bash
+   $ ./qb -t fedora-44-xfce template build
+   ```
+
+5. Build an ISO. Set the online kickstart of `qubes-release` in `builder.yml`, so that packages and templates come from the official repositories:
+
+   ```yaml
+   iso:
+     kickstart: conf/iso-online.ks
+   ```
+
+   ```bash
+   $ ./qb installer init-cache all
+   ```
+
+Example configurations under `example-configs`:
+
+- `qubes-os-r4.3.yml`: Qubes OS 4.3 components, templates and ISO.
+- `qubes-os-main.yml`: the same for the development branch.
+- `qubes-os-r4.2.yml`: kept as a reference. Qubes OS 4.2 is not supported anymore.
+- `archlinux.yml`, `gentoo.yml`, `kali.yml`, `kicksecure.yml`, `ubuntu.yml`: community templates.
+- `linux-kernel.yml`: development configuration for the dom0 kernels only, from a branch or a fork of `qubes-linux-kernel`.
+- `windows-tools.yml`: Qubes Windows Tools.
+
+The configurations that Qubes OS uses for its own builds are published at https://github.com/QubesOS/qubes-release-configs. There is one directory per release (`R4.2`, `R4.3`, `Rdevel`) and one file per job: dom0 packages, Debian packages, Fedora packages, Archlinux packages, ISO, ITL templates and community templates. Each file includes the example configuration of the release and changes only what the job needs. So they show what is really built, and with which options.
+
+If a build fails, see "Smaller builds and retries" below. For help, use the qubes-devel mailing list or the Qubes OS forum.
+
 ## Dependencies
 
 Fedora:
@@ -396,7 +456,8 @@ sudo restorecon -R /usr/local/etc/qubes-rpc/
 ```
 
 Signing keys are stored in `/home/user/win-sign/keys/` inside the vault qube.
-For test signing, keys are generated automatically (ephemeral per component).
+For test signing, keys are generated automatically (ephemeral per component),
+with a random suffix to prevent collisions between parallel builds.
 For production signing, import your CA-signed key into that directory beforehand.
 
 **2 - Install the timestamp service in the Linux disposable template**
@@ -437,11 +498,11 @@ admin.vm.device.block.Assigned  * ${SOURCE_QUBE} ${WINDOWS_BUILDER} allow target
 admin.vm.device.block.Attach    * ${SOURCE_QUBE} ${WINDOWS_BUILDER} allow target=dom0
 admin.vm.device.block.Assign    * ${SOURCE_QUBE} ${WINDOWS_BUILDER} allow target=dom0
 
-qubesbuilder.WinSign.QueryKey  +Qubes__Windows__Tools ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
-qubesbuilder.WinSign.CreateKey +Qubes__Windows__Tools ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
-qubesbuilder.WinSign.DeleteKey +Qubes__Windows__Tools ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
-qubesbuilder.WinSign.GetCert   +Qubes__Windows__Tools ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
-qubesbuilder.WinSign.Sign      +Qubes__Windows__Tools ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
+qubesbuilder.WinSign.QueryKey  * ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
+qubesbuilder.WinSign.CreateKey * ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
+qubesbuilder.WinSign.DeleteKey * ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
+qubesbuilder.WinSign.GetCert   * ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
+qubesbuilder.WinSign.Sign      * ${SOURCE_QUBE} ${WINDOWS_VAULT} allow
 EOF
 ```
 
@@ -496,6 +557,41 @@ Only `upload` and `init-cache` never trigger `fetch`.
 The devel version counter (`increment-devel-versions`) is bumped whenever
 fetch detects that the source has changed.
 
+
+### Smaller builds and retries
+
+Use the global filters to build only some parts. They can be repeated and work with every command:
+
+```bash
+$ ./qb -c core-qrexec -c core-admin -d host-fc41 package build
+$ ./qb -t debian-13-xfce template build
+```
+
+Use `-o` to change a configuration value from the command line, without editing `builder.yml`:
+
+```bash
+$ ./qb -o executor:type=docker -o executor:options:image=qubes-builder-fedora:latest package build
+$ ./qb -o use-qubes-repo:version=4.3 template build
+```
+
+Options that make a build smaller:
+
+- `use-qubes-repo`: get Qubes packages from the official repositories instead of building them. Templates need this unless you build every component first.
+- `skip-git-fetch: true` (the default): do not update the sources already in `artifacts/sources`. Set `force-fetch: true` to update them.
+- `skip-files-fetch: true`: do not download source tarballs. Builds that need them will fail. Useful only to check the git part.
+- `verification-mode` on a component: `signed-tag` (default), `less-secure-signed-commits-sufficient`, or `insecure-skip-checking`. Use the last one only for your own branches. It turns off the source verification for that component.
+- `timeout`: stop a stage after this number of seconds.
+
+Every stage saves a hash of the source it used. When you run the same command again, `prep` and `build` are skipped for sources that did not change, and the build continues with the rest. So after a failure, fix the problem and run the same command again. Logs are in `artifacts/logs`. Run with `--debug` to get the full traceback.
+
+`pipeline` shows what a command would run, without running it. The jobs of a component are known only after its sources are fetched, so run `fetch` first:
+
+```bash
+$ ./qb -c core-qrexec package fetch
+$ ./qb -c core-qrexec package pipeline build
+```
+
+To build a component again from zero, delete its directory under `artifacts/components` and run the build again. `./qb cleanup --dry-run all` shows what can be deleted to free disk space.
 
 ## Plugins
 
@@ -586,11 +682,11 @@ Remark:
     components will produce template packages to be installed via qvm-template.
 ```
 
-You can use the provided `qubes-os-r4.2.yml` configuration file
+You can use the provided `qubes-os-r4.3.yml` configuration file
 under `example-configs` named `builder.yml` in the root of `qubes-builderv2`
-(like the legacy `qubes-builder`).
-
-> Remark: You can find official configuration files used to build packages and templates at https://github.com/QubesOS/qubes-release-configs.
+(like the legacy `qubes-builder`). See "Getting started" for the list of
+example configurations and for the per-release configurations at
+https://github.com/QubesOS/qubes-release-configs.
 
 Artifacts can be found under `artifacts` directory:
 
@@ -640,13 +736,25 @@ $ ./qb package init-cache
 `init-cache` is not part of `all` --- it runs automatically as a dependency
 of `prep` and `build` when needed.
 
-To inspect what would run without executing anything:
+To see what would run, without running it (fetch the sources first):
 
 ```bash
 $ ./qb package pipeline build
 $ ./qb package pipeline --format yaml upload
 $ ./qb package pipeline --no-deps sign   # show only the requested stage
 ```
+
+
+### Custom kernel
+
+`example-configs/linux-kernel.yml` is a development configuration. It builds only the dom0 kernels: `linux-kernel`, the long term kernel, shipped as the `kernel` package, and `linux-kernel-latest`, shipped as `kernel-latest`. The build dependencies come from the official repositories, so you do not need to build anything else first. Use `-c` to build only one of them:
+
+```bash
+$ cp example-configs/linux-kernel.yml builder.yml
+$ ./qb -c linux-kernel package build
+```
+
+The packages are written under `artifacts/components`. Choose the kernel version with `branch`: the `stable-*` branches of `qubes-linux-kernel` follow the long term kernels, `main` follows the latest kernel. To build your own changes, set `url` and `branch` to your fork. The commits of a fork are not signed by a Qubes maintainer. So add your key fingerprint to `maintainers`, put the public key as `<FINGERPRINT>.asc` in a directory listed in `key-dirs`, and set `verification-mode: less-secure-signed-commits-sufficient` on the component. `insecure-skip-checking` turns the verification off. These settings are in the configuration file as comments. You can also edit the sources under `artifacts/sources/linux-kernel` after the first fetch. They are kept as long as `skip-git-fetch` is true, and a changed source is built again.
 
 
 ### List-deps
@@ -824,6 +932,8 @@ configuration with:
 $ ./qb template all
 ```
 
+You do not need to build packages first. With `use-qubes-repo` set, the template gets its Qubes packages from the official repositories.
+
 
 ### Installer
 
@@ -838,6 +948,8 @@ a cache first for Mock. To perform all these simply do:
 ```bash
 $ ./qb installer init-cache all
 ```
+
+You do not need to build packages or templates first. With the online kickstart `conf/iso-online.ks` set in `iso.kickstart`, packages and templates come from the official repositories. Templates that you built locally, in `artifacts/templates`, are used when they exist.
 
 The builder supports only one host distribution at a time. If multiple
 is provided in configuration file (e.g. for development purpose), simply call
@@ -1299,6 +1411,7 @@ Options available in `builder.yml`:
 - `iso: Dict`:
   - `kickstart: str` --- Image installer kickstart. The path usually points at a file in `artifacts/sources/qubes-release`, in a `conf/` directory - example value: `conf/iso-online-testing.ks`. To use path outside of that directory, either set absolute path, or a path starting with `./` (path relative to builder configuration file). Into the kickstart file, it can include other kickstart files using `%include` but it is limited to include existing kickstart files inside `qubes-release/conf`.
   - `comps: str` --- Image installer groups (comps) file. The path usually points at a file in `artifacts/sources/qubes-release`, in a `comps/` directory - example value: `comps/comps-dom0.xml`. To use path outside of that directory, either set absolute path, or a path starting with `./` (path relative to builder configuration file).
+  - `templates: List[str]` --- List of template names the ISO installs (example value: `[fedora-43-xfce, debian-13-xfce, whonix-gateway-18]`). They are grouped by family (the name prefix, e.g. `fedora`) into the comps groups the kickstart pulls (`@fedora`, `@debian`, `@whonix`). A kickstart group selection with no matching comps group (a family with no configured template) is dropped at parse time, so shrinking this list does not require editing the kickstart. The template packages are resolved at `prep` time from the `builder-local` repository, which contains templates built locally (found in `artifacts/templates`) and the installer templates cache, or downloaded from the template repositories the kickstart enables. This list is never downloaded automatically: to pre-fetch a template that is not built locally, list it in `cache:templates` too.
   - `flavor: str` --- Image name will be named as `Qubes-<iso-version>-<iso-flavor>-<arch>.iso`.
   - `use-kernel-latest: bool` --- If True, use `kernel-latest` when building installer runtime and superseed `kernel` in the installation. It allows to boot installer and QubesOS with the latest drivers provided by stable kernels and not only long term supported ones by default.
   - `version: str` --- Define specific version to embed, by default current date is used.
@@ -1392,7 +1505,7 @@ Options available in `builder.yml`:
       - RPM (Mock): the post-install chroot root is re-archived into `root_cache/cache.tar.gz` so future `--no-clean` builds restore the installed state.
       - Debian (pbuilder): `pbuilder update --extrapackages` installs the packages into `base.tgz`.
       - Arch Linux: `mkarchroot` always installs packages into the chroot; the flag is accepted for consistency and to invalidate the cache on toggle.
-  - `templates: List[str]` --- List of template names to download and put in installer cache. They are available based on what is defined in selected kickstart.
+  - `templates: List[str]` --- Template names to pre-download into the installer cache at `init-cache` time, from the template repositories the selected kickstart enables. The list is independent from `iso:templates`: neither list is added to the other. Cache the `iso:templates` you do not build locally so `prep` works offline, and add templates the ISO does not install if you want them around. Locally built templates need no caching, they are used straight from `artifacts/templates`. Leave the list empty for a kickstart that enables no template repository. `./qb cleanup --installer-templates-only-unused` removes cached templates outside this list, and `--installer-templates-only-old` keeps only the newest build of each name in it.
 
 - `automatic-upload-on-publish: bool` --- Automatic upload on publish/unpublish.
 
@@ -1490,7 +1603,7 @@ distributions:
 
   - `configuration: str` --- build configuration (`debug` / `release`) (default: `release`).
   - `sign-qube: str` --- name of the vault qube performing code signing, see the Windows executor description above.
-  - `sign-key-name: str` --- name of the signing key to use. For test keys this becomes the subject of the self-signed certificate.
+  - `sign-key-name: str` --- name of the signing key to use. For test keys this is used as the prefix of the self-signed certificate subject, with a random suffix added for each build.
   - `test-sign: bool` --- code signing type, `true` (default) or `false`. Test signing generates ephemeral self-signed
     keys for each component. Production signing uses an already existing key signed by a public CA (TODO: HSM).
 

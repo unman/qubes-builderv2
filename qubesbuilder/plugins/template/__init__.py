@@ -55,6 +55,30 @@ class TemplateError(PluginError):
     pass
 
 
+def upload_template_repository(config, repository_publish, executor):
+    """
+    Upload a published template repository to the remote mirror
+    """
+    remote_path = config.repository_upload_remote_host.get("rpm", None)
+    if not remote_path:
+        QubesBuilderLogger.info(
+            f"{repository_publish}: No remote location defined. Skipping."
+        )
+        return
+    local_path = config.repository_publish_dir / "rpm" / config.qubes_release
+    try:
+        cmd = [
+            f"rsync --partial --progress --hard-links -OJair --mkpath -- "
+            f"{local_path / repository_publish}/ "
+            f"{remote_path}/{repository_publish}/"
+        ]
+        executor.run(cmd)
+    except ExecutorError as e:
+        raise TemplateError(
+            f"{repository_publish}: Failed to upload to remote host: {str(e)}"
+        ) from e
+
+
 class TemplateBuilderPlugin(TemplatePlugin):
     dist: QubesDistribution
     """
@@ -65,7 +89,8 @@ class TemplateBuilderPlugin(TemplatePlugin):
         - build - Create template RPM from qubeized image.
         - sign - Sign template RPM.
         - publish - Create repository to be published and uploaded to remote mirror.
-        - upload - Upload published repository for given distribution to remote mirror.
+
+    Uploading is UploadPlugin, shared with packages.
     """
 
     _publish_not_configured_warned = False
@@ -83,7 +108,7 @@ class TemplateBuilderPlugin(TemplatePlugin):
         )
 
     name = "template"
-    stages = ["prep", "build", "sign", "publish", "upload"]
+    stages = ["prep", "build", "sign", "publish"]
 
     def __init__(
         self,
@@ -146,19 +171,6 @@ class TemplateBuilderPlugin(TemplatePlugin):
                 )
             )
 
-        if stage == "upload":
-            self.dependencies.append(
-                JobDependency(
-                    JobReference(
-                        component=None,
-                        dist=None,
-                        stage="publish",
-                        build=None,
-                        template=template,
-                    )
-                )
-            )
-
     @classmethod
     def matches(cls, **kwargs) -> bool:
         if not super().matches(**kwargs):
@@ -166,7 +178,7 @@ class TemplateBuilderPlugin(TemplatePlugin):
         config = kwargs.get("config")
         stage = kwargs.get("stage")
         template = kwargs.get("template")
-        if config and template and stage in ("publish", "upload"):
+        if config and template and stage == "publish":
             repository_publish = config.repository_publish.get("templates")
             if not repository_publish:
                 if not cls._publish_not_configured_warned:
@@ -749,10 +761,7 @@ class TemplateBuilderPlugin(TemplatePlugin):
         #
 
         if self.stage == "prep":
-            force_prep = (
-                self.config.get("force-template-prep", False)
-                or template_timestamp is not None
-            )
+            force_prep = self.config.get("force-template-prep", False)
 
             if not force_prep:
                 # Try to detect existing prep artifacts.
@@ -913,7 +922,7 @@ class TemplateBuilderPlugin(TemplatePlugin):
             )
 
         # Check that we have LocalExecutor for next stages
-        if self.stage in ("sign", "publish", "upload") and not isinstance(
+        if self.stage in ("sign", "publish") and not isinstance(
             self.executor, LocalExecutor
         ):
             raise TemplateError(
@@ -979,7 +988,7 @@ class TemplateBuilderPlugin(TemplatePlugin):
         # Publish
         #
 
-        if self.stage in ("publish", "upload"):
+        if self.stage == "publish":
             repository_publish = (
                 repository_publish
                 or self.config.repository_publish.get("templates")
@@ -1089,40 +1098,6 @@ class TemplateBuilderPlugin(TemplatePlugin):
                     basename=self.template.name,
                     artifacts_dir=self.config.templates_dir,
                 )
-
-        if self.stage == "upload":
-            remote_path = self.config.repository_upload_remote_host.get(
-                "rpm", None
-            )
-            if not remote_path:
-                self.log.info(
-                    f"{self.dist}: No remote location defined. Skipping."
-                )
-                return
-
-            try:
-                local_path = (
-                    self.config.repository_publish_dir
-                    / "rpm"
-                    / self.config.qubes_release
-                )
-                # Repository dir relative to local path that will be the same on remote host
-                directories_to_upload = [repository_publish]
-
-                if not directories_to_upload:
-                    raise TemplateError(
-                        f"{self.dist}: Cannot determine directories to upload."
-                    )
-
-                for relative_dir in directories_to_upload:
-                    cmd = [
-                        f"rsync --partial --progress --hard-links -OJair --mkpath -- {local_path / relative_dir}/ {remote_path}/{relative_dir}/"
-                    ]
-                    self.executor.run(cmd)
-            except ExecutorError as e:
-                raise TemplateError(
-                    f"{self.dist}: Failed to upload to remote host: {str(e)}"
-                ) from e
 
 
 PLUGINS = [TemplateBuilderPlugin]

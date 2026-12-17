@@ -104,6 +104,9 @@ components:
       # requires extra setup for signing, disable by default
       packages: false
   - artwork
+  - pytest
+  - python-pytest-asyncio
+  - lvm2
   - grub2
   - grub2-theme
   - gui-common
@@ -152,8 +155,10 @@ components:
   - ansible
   - infrastructure:
       branch: main
+  - ansible-collections
   - repo-templates
   - meta-packages
+  - gnome-software-plugin
   - manager
   - desktop-linux-common
   - desktop-linux-kde
@@ -179,6 +184,7 @@ components:
   - zfs
   - zfs-dkms
   - xorg-x11-server
+  - xorg-x11-drv-libinput
   - linux-pvgrub2
   - linux-gbulb:
       branch: main
